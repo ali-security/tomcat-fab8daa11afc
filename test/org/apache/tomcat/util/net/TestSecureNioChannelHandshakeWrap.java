@@ -54,6 +54,9 @@ import org.junit.Test;
  * <li>{@code SecureNioChannel.read(ByteBuffer)}</li>
  * <li>{@code SecureNioChannel.read(ByteBuffer[], int, int)}</li>
  * <li>{@code SecureNioChannel.write(ByteBuffer)} (clears the pending flag)</li>
+ * <li>{@code SecureNioChannel.write(ByteBuffer[], int, int)} (clears the
+ *     pending flag)</li>
+ * <li>{@code SecureNioChannel.reset()} (clears the pending flag)</li>
  * <li>{@code SecureNio2Channel} read/unwrap (bounded wrap queue)</li>
  * <li>{@code SecureNio2Channel} wrap (resets the wrap queue length)</li>
  * <li>{@code SecureNio2Channel.reset(...)} (resets the wrap queue length)</li>
@@ -256,6 +259,52 @@ public class TestSecureNioChannelHandshakeWrap {
         // A further NEED_WRAP is therefore allowed again.
         client.write(ByteBuffer.wrap(new byte[] {9, 10, 11, 12}));
         channel.read(dst);
+    }
+
+    /**
+     * The gathering write (used by HTTP/2) also wraps any pending handshake
+     * data so it must clear the pending flag too.
+     */
+    @Test
+    public void testNioGatheringWrapClearsPendingHandshakeWrap() throws Exception {
+        SecureNioChannel channel = newPendingOutboundChannel(loopbackWithData());
+        prepareNioChannel(channel, needWrapEngine());
+
+        ByteBuffer dst = ByteBuffer.allocate(8192);
+        channel.read(dst);
+        Assert.assertEquals(Boolean.TRUE,
+                getProtected(channel, SecureNioChannel.class, "needHandshakeWrap"));
+
+        // Drain the network output buffer so write() does not need the socket.
+        ByteBuffer netOutBuffer =
+                (ByteBuffer) getProtected(channel, SecureNioChannel.class, "netOutBuffer");
+        netOutBuffer.position(netOutBuffer.limit());
+
+        channel.write(new ByteBuffer[] { ByteBuffer.allocate(8), ByteBuffer.allocate(8) }, 0, 2);
+        Assert.assertEquals(Boolean.FALSE,
+                getProtected(channel, SecureNioChannel.class, "needHandshakeWrap"));
+
+        // A further NEED_WRAP is therefore allowed again.
+        client.write(ByteBuffer.wrap(new byte[] {9, 10, 11, 12}));
+        channel.read(dst);
+    }
+
+    /**
+     * Channels are recycled. A pending handshake wrap flag left over from a
+     * previous connection must not leak into the next one.
+     */
+    @Test
+    public void testNioResetClearsPendingHandshakeWrap() throws Exception {
+        SecureNioChannel channel = newPendingOutboundChannel(loopbackWithData());
+        prepareNioChannel(channel, needWrapEngine());
+
+        channel.read(ByteBuffer.allocate(8192));
+        Assert.assertEquals(Boolean.TRUE,
+                getProtected(channel, SecureNioChannel.class, "needHandshakeWrap"));
+
+        channel.reset();
+        Assert.assertEquals(Boolean.FALSE,
+                getProtected(channel, SecureNioChannel.class, "needHandshakeWrap"));
     }
 
     /**
